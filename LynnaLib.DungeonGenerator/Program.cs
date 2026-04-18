@@ -100,7 +100,23 @@ internal static class Program
 
         Console.WriteLine(
             $"Generated dungeon {dungeonIndex} ({game}) seed={seed} archetype={(library == null ? "none" : "yes")}.");
+
+        if (generator.LastPlan is { } plan)
+            PrintPlan(plan);
+
         return 0;
+    }
+
+    static void PrintPlan(GenerationPlan plan)
+    {
+        Console.WriteLine();
+        Console.WriteLine($"Puzzle plan (archetype={plan.ArchetypeIndex?.ToString() ?? "none"}):");
+        foreach (var node in plan.Graph.Nodes)
+        {
+            string pos = node.X >= 0 ? $"({node.X},{node.Y})" : "(unplaced)";
+            string pair = node.PairedId is int p ? $" -> pairs with #{p}" : "";
+            Console.WriteLine($"  #{node.Id,2} {node.Type,-11} {pos}{pair}");
+        }
     }
 
     // --------------------------------------------------------------

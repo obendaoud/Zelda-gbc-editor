@@ -5,16 +5,20 @@ namespace LynnaLib.DungeonGenerator;
 /// <summary>
 /// Procedural dungeon generator that mimics the style of vanilla Oracle
 /// dungeons by sampling an <see cref="ArchetypeLibrary"/> produced by
-/// <see cref="DungeonAnalyzer"/>.
+/// <see cref="DungeonAnalyzer"/>, and always overlays a logical
+/// key/lock/switch/boss puzzle chain (see <see cref="PuzzleGraph"/>).
 ///
-/// Layout strategy (floor 0 MVP):
-///   1. Pick a sample archetype from the library.
-///   2. Resize the target dungeon to the archetype's floor count.
-///   3. Carve a connected random walk sized to the archetype's room count.
-///   4. Assign room templates from the caller-supplied pool.
-///   5. Promote cells into Boss / Key / Chest / Dark rooms to roughly match
-///      the archetype's puzzle density. Boss is placed on the cell furthest
-///      from the entrance to preserve the classic "long walk to the end" feel.
+/// Pipeline:
+///   1. Pick a sample archetype (if available) to size the dungeon.
+///   2. Build a PuzzleGraph derived from archetype stats (or defaults).
+///   3. Resize the target dungeon to the archetype's floor count.
+///   4. Carve a connected random walk sized to max(archetype rooms, graph nodes).
+///   5. Walk the graph in topological order and pin each node to a carved cell.
+///      Because the carve is walk-ordered from the entrance, this guarantees
+///      each key/switch appears before its lock.
+///   6. Stamp DungeonFlag bits for Key / BossKey / Boss / Chest rooms.
+///      (Locked-door *tiles* are not painted yet; the plan is reported so the
+///      next pass can wire them into the actual room layouts.)
 /// </summary>
 public class DungeonGenerator
 {
@@ -32,6 +36,9 @@ public class DungeonGenerator
 
     public int Seed { get; }
 
+    /// <summary>Plan produced by the last <see cref="Generate"/> call; useful for reporting.</summary>
+    public GenerationPlan? LastPlan { get; private set; }
+
     public void Generate(int dungeonIndex, IReadOnlyList<int> roomPool, int? overrideRoomCount = null)
     {
         if (roomPool == null || roomPool.Count == 0)
@@ -40,10 +47,11 @@ public class DungeonGenerator
         Dungeon dungeon = project.GetDungeon(dungeonIndex);
         DungeonArchetype? archetype = PickArchetype();
 
+        PuzzleGraph graph = BuildPuzzleGraph(archetype);
+
         int targetFloors = archetype?.NumFloors ?? 1;
-        int targetRooms = overrideRoomCount
-            ?? archetype?.UsedRoomCount
-            ?? 16;
+        int targetRooms = overrideRoomCount ?? archetype?.UsedRoomCount ?? 16;
+        targetRooms = Math.Max(targetRooms, graph.Nodes.Count);
         targetRooms = Math.Clamp(targetRooms, 1, 64);
 
         ResizeFloors(dungeon, targetFloors);
@@ -55,12 +63,14 @@ public class DungeonGenerator
         foreach (var (x, y) in carved)
             floor.SetRoom(x, y, PickRoom(roomPool));
 
-        if (archetype != null)
-            ApplyPuzzleFlags(floor, carved, archetype);
+        AssignGraphToGrid(graph, carved);
+        ApplyPuzzleFlags(floor, graph);
+
+        LastPlan = new GenerationPlan(dungeonIndex, Seed, archetype?.Index, graph);
     }
 
     // ------------------------------------------------------------------
-    // Archetype sampling
+    // Sampling
     // ------------------------------------------------------------------
 
     DungeonArchetype? PickArchetype()
@@ -68,6 +78,14 @@ public class DungeonGenerator
         if (library == null || library.Dungeons.Count == 0)
             return null;
         return library.Dungeons[rng.Next(library.Dungeons.Count)];
+    }
+
+    PuzzleGraph BuildPuzzleGraph(DungeonArchetype? archetype)
+    {
+        var cfg = archetype != null
+            ? PuzzleGraphBuilder.FromArchetype(archetype)
+            : new PuzzleGraphBuilder.Config();
+        return PuzzleGraphBuilder.Build(rng, cfg);
     }
 
     // ------------------------------------------------------------------
@@ -122,58 +140,70 @@ public class DungeonGenerator
     int PickRoom(IReadOnlyList<int> pool) => pool[rng.Next(pool.Count)];
 
     // ------------------------------------------------------------------
-    // Puzzle flag placement
+    // Graph -> grid binding
     // ------------------------------------------------------------------
 
-    void ApplyPuzzleFlags(Dungeon.Floor floor, List<(int x, int y)> carved, DungeonArchetype archetype)
+    /// <summary>
+    /// Bind each puzzle node to a carved cell. Topological order over the
+    /// graph ensures every dependency precedes its dependents; the carve
+    /// order is itself breadth-from-entrance so the two orders compose.
+    /// </summary>
+    static void AssignGraphToGrid(PuzzleGraph graph, List<(int x, int y)> carved)
     {
-        if (carved.Count == 0) return;
-
-        var entrance = carved[0];
-        var remaining = new List<(int x, int y)>(carved.Skip(1));
-
-        // Boss is the cell with the largest Manhattan distance from the entrance.
-        (int x, int y)? boss = null;
-        if (archetype.BossRoomCount > 0 && remaining.Count > 0)
+        int i = 0;
+        foreach (var node in graph.TopologicalOrder())
         {
-            boss = remaining
-                .OrderByDescending(p => Math.Abs(p.x - entrance.x) + Math.Abs(p.y - entrance.y))
-                .First();
-            TrySetFlag(floor, boss.Value, r => r.DungeonFlagBoss = true);
-            remaining.Remove(boss.Value);
-        }
-
-        PlaceRandomFlags(floor, remaining, archetype.KeyRoomCount, r => r.DungeonFlagKey = true);
-        PlaceRandomFlags(floor, remaining, archetype.ChestRoomCount, r => r.DungeonFlagChest = true);
-        PlaceRandomFlags(floor, remaining, archetype.DarkRoomCount, r => r.DungeonFlagDark = true);
-    }
-
-    void PlaceRandomFlags(
-        Dungeon.Floor floor,
-        List<(int x, int y)> candidates,
-        int count,
-        Action<Room> apply)
-    {
-        int n = Math.Min(count, candidates.Count);
-        for (int i = 0; i < n; i++)
-        {
-            int idx = rng.Next(candidates.Count);
-            var pos = candidates[idx];
-            candidates.RemoveAt(idx);
-            TrySetFlag(floor, pos, apply);
+            if (i >= carved.Count) break;
+            node.X = carved[i].x;
+            node.Y = carved[i].y;
+            i++;
         }
     }
 
-    static void TrySetFlag(Dungeon.Floor floor, (int x, int y) pos, Action<Room> apply)
+    // ------------------------------------------------------------------
+    // Flag application
+    // ------------------------------------------------------------------
+
+    void ApplyPuzzleFlags(Dungeon.Floor floor, PuzzleGraph graph)
+    {
+        foreach (var node in graph.Nodes)
+        {
+            if (node.X < 0) continue;
+            switch (node.Type)
+            {
+                case PuzzleNodeType.SmallKey:
+                case PuzzleNodeType.BossKey:
+                    TrySetFlag(floor, node, r => r.DungeonFlagKey = true);
+                    break;
+                case PuzzleNodeType.Boss:
+                    TrySetFlag(floor, node, r => r.DungeonFlagBoss = true);
+                    break;
+                case PuzzleNodeType.Treasure:
+                    TrySetFlag(floor, node, r => r.DungeonFlagChest = true);
+                    break;
+                // LockedDoor / BossDoor / Switch / SwitchLock intentionally
+                // leave dungeon flags alone: the "door" is a tile-level
+                // concept that a follow-up tile pass must paint.
+            }
+        }
+    }
+
+    static void TrySetFlag(Dungeon.Floor floor, PuzzleNode node, Action<Room> apply)
     {
         try
         {
-            Room room = floor.GetRoom(pos.x, pos.y);
+            Room room = floor.GetRoom(node.X, node.Y);
             apply(room);
         }
         catch
         {
-            // Group may be outside 4-7 for fringe rooms; skip rather than abort.
+            // Room may be outside groups 4-7 (e.g. sidescroll fakes); skip.
         }
     }
 }
+
+/// <summary>
+/// Record of what was generated, so the CLI can print / export a human
+/// readable puzzle plan next to the modified disassembly.
+/// </summary>
+public record GenerationPlan(int DungeonIndex, int Seed, int? ArchetypeIndex, PuzzleGraph Graph);
