@@ -9,6 +9,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LynnaLib", "LynnaLib\LynnaL
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LynnaLib.Tests", "LynnaLib.Tests\LynnaLib.Tests.csproj", "{1817167D-2C8D-487C-ACC0-8CA8A4A1D6B0}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LynnaLib.DungeonGenerator", "LynnaLib.DungeonGenerator\LynnaLib.DungeonGenerator.csproj", "{B9A2F3D4-5E6C-4A7B-9C8D-1E2F3A4B5C6D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x86 = Debug|x86
@@ -23,6 +25,10 @@ Global
 		{1817167D-2C8D-487C-ACC0-8CA8A4A1D6B0}.Debug|x86.Build.0 = Debug|Any CPU
 		{1817167D-2C8D-487C-ACC0-8CA8A4A1D6B0}.Release|x86.ActiveCfg = Release|Any CPU
 		{1817167D-2C8D-487C-ACC0-8CA8A4A1D6B0}.Release|x86.Build.0 = Release|Any CPU
+		{B9A2F3D4-5E6C-4A7B-9C8D-1E2F3A4B5C6D}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{B9A2F3D4-5E6C-4A7B-9C8D-1E2F3A4B5C6D}.Debug|x86.Build.0 = Debug|Any CPU
+		{B9A2F3D4-5E6C-4A7B-9C8D-1E2F3A4B5C6D}.Release|x86.ActiveCfg = Release|Any CPU
+		{B9A2F3D4-5E6C-4A7B-9C8D-1E2F3A4B5C6D}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
